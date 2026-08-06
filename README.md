@@ -3,7 +3,7 @@
 [English](README.md) | [简体中文](README_zh-CN.md)
 
 ![Language](https://img.shields.io/badge/language-C%2B%2B-00599C)
-![Version](https://img.shields.io/badge/version-v1.0.1-blue)
+![Version](https://img.shields.io/github/v/release/0x114514BB/aimp_desktop_lyric?label=version&color=blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![AIMP](https://img.shields.io/badge/AIMP-5%2B-orange)
 

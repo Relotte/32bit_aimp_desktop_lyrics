@@ -17,14 +17,14 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Build and package .aimppack
         shell: pwsh
         run: ./build.ps1
 
       - name: Upload .aimppack artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: aimp_desktop_lyric
           path: aimp_desktop_lyric.aimppack

@@ -2,6 +2,7 @@ param(
     [string]$RepoRoot = $PSScriptRoot,
     [string]$SdkUrl = 'https://aimp.ru/?do=download.file&id=15',
     [string]$SdkZip = $null,
+    [string]$AimppackName = 'aimp_desktop_lyric.aimppack',
     [switch]$SkipSdk
 )
 
@@ -72,7 +73,7 @@ Copy-Item -LiteralPath (Join-Path $RepoRoot 'Langs\simplified_chinese.lng') -Des
 Copy-Item -LiteralPath $dll -Destination (Join-Path $pkg 'x64\aimp_desktop_lyric.dll')
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'packaging\manifest.xml') -Destination (Join-Path $pkg 'x64\aimp_desktop_lyric.dll.manifest')
 
-$outPack = Join-Path $RepoRoot 'aimp_desktop_lyric.aimppack'
+$outPack = Join-Path $RepoRoot $AimppackName
 if (Test-Path $outPack) {
     Remove-Item -LiteralPath $outPack -Force
 }

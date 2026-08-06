@@ -1,6 +1,6 @@
 param(
     [string]$RepoRoot = $PSScriptRoot,
-    [string]$SdkUrl = 'https://www.aimp.ru/?do=download.file&id=31',
+    [string]$SdkUrl = 'https://aimp.ru/?do=download.file&id=15',
     [string]$SdkZip = $null,
     [switch]$SkipSdk
 )

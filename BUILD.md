@@ -10,6 +10,7 @@
 - Windows 10 SDK 10.0.19041
 - CMake 3.28.1
 - Ninja 1.11.1
+- AIMP SDK v5.40（[下载](https://aimp.ru/?do=download&os=desktop&cat=sdk)）
 
 AIMP SDK 的 C++ 头文件默认预期位于本仓库的 `../Sources/Cpp`
 （即与 AIMP SDK 目录相邻）；如需指定其他位置，可传入
@@ -37,6 +38,7 @@ are not verified, but generally work as well):
 - Windows 10 SDK 10.0.19041
 - CMake 3.28.1
 - Ninja 1.11.1
+- AIMP SDK v5.40 ([Download](https://aimp.ru/?do=download&os=desktop&cat=sdk))
 
 The AIMP SDK C++ headers are expected at `../Sources/Cpp` relative to this
 repository (i.e. the repository sits next to the AIMP SDK directory). Use

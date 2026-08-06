@@ -9,49 +9,38 @@
 
 A desktop lyrics overlay plugin for [AIMP](https://www.aimp.ru/) 5.x.
 
-Displays synchronized, karaoke-style lyrics in a semi-transparent,
+Developed with reference to NetEase Cloud Music's desktop lyrics, it
+displays synchronized, karaoke-style lyrics in a semi-transparent,
 always-on-top window with per-line colors, gradients, outlines and smooth
 ~60 fps panning for long lines.
 
 ## Features
 
 - Synchronized LRC lyrics: embedded, local `.lrc`, AIMP lyrics service
-- Auto reload of a late-arriving local `.lrc` (5 retries, 250 ms..5 s)
-- Long-intro placeholder (artist - title until the first lyric)
-- Preset color schemes and a custom palette that is backed up
+  (embedded lyrics take priority over local `.lrc` files)
+- Bilingual lyrics with automatic detection of `GBK`, `UTF-8` and
+  `Shift-JIS` encodings
+- No lyric placeholder (singer - title)
+- Preset color schemes and a custom palette
 - Font / color / opacity / gradient settings in AIMP Preferences
-- Pin, lock, drag and Ctrl+D toggle
-
-## Build
-
-Requirements: Visual Studio 2019, Windows 10 SDK, CMake, Ninja.
-
-The AIMP SDK C++ headers are expected at `../Sources/Cpp` relative to this
-repository (clone it next to an AIMP SDK checkout). Use `-DAIMP_SDK_DIR=...`
-to point at a different location.
-
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-```
-
-Outputs: `build/aimp_desktop_lyric.dll` (plugin) and
-`build/test_lyrics_window.exe` (standalone test).
-
-To distribute, package the plugin as an `.aimppack` (a zip containing the
-`aimp_desktop_lyric` folder with the 64-bit DLL under `x64/` and `Langs/`).
+- Pin, lock, drag and hotkey toggle (`Ctrl+D`)
 
 ## Install
 
-Install the packaged `.aimppack` via AIMP:
+Double-click the packaged `.aimppack` to install.
 
-Main Menu -> Options... -> Plugins -> Install, select the `.aimppack`,
-then restart AIMP.
+Alternatively, install it via AIMP: Main Menu -> Options... -> Plugins ->
+Install, select the `.aimppack`, then restart AIMP.
 
 ## Usage
 
 - `Ctrl+D` toggles the lyrics overlay.
 - Right-click the overlay for settings, pin and lock.
-- The "Desktop Lyric" page lives in AIMP Preferences.
+
+## Other
+
+See [BUILD.md](BUILD.md) for build instructions.
 
 Author: 0x114514BB
+
+Built with DeepSeek V4 Flash and Codex.

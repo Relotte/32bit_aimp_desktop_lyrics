@@ -14,6 +14,17 @@ displays synchronized, karaoke-style lyrics in a semi-transparent,
 always-on-top window with per-line colors, gradients, outlines and smooth
 ~60 fps panning for long lines.
 
+
+## What's New in v1.0.2
+
+- CUE tracks with empty embedded lyrics now fall back to a local `.lrc`
+  instead of showing blank lyrics.
+- Local `.lrc` lookup tries the audio file name first, then the entry name
+  (`Artist - Title.lrc`), so CUE tracks whose LRC is named after the track
+  title are found too.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full history.
+
 ## Features
 
 - Synchronized LRC lyrics: embedded, local `.lrc`, AIMP lyrics service

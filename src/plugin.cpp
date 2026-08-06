@@ -571,15 +571,20 @@ void CALLBACK AimpLyricPlugin::OnLyricsReceived(IAIMPLyrics* Lyrics, void* UserD
         }
     }
 
-    // No usable lyrics - show artist-title placeholder instead of stale lyrics.
+    // No usable lyrics from the service (e.g. a CUE track whose embedded
+    // lyrics are empty for this song). Fall back to a local .lrc before
+    // showing the artist-title placeholder, so a timed local LRC still wins
+    // over empty CUE lyrics.
     if (!applied) {
-        if (self->m_player) {
-            IAIMPFileInfo* fi = nullptr;
-            if (SUCCEEDED(self->m_player->GetInfo(&fi)) && fi) {
-                show_no_lyrics(self->m_window, fi);
+        IAIMPFileInfo* fi = nullptr;
+        if (self->m_player && SUCCEEDED(self->m_player->GetInfo(&fi)) && fi) {
+            if (self->TryLoadLocalLrc(fi)) {
                 fi->Release();
                 return;
             }
+            show_no_lyrics(self->m_window, fi);
+            fi->Release();
+            return;
         }
         // Cannot even get the track info - clear everything.
         self->m_window->SetLyrics(LyricData{});
@@ -653,49 +658,83 @@ void AimpLyricPlugin::FetchLyrics() {
     ScheduleLrcReload();
 }
 
-// Attempts to load a timed .lrc next to the track file and apply it.
-// Returns true when usable timed lyrics were applied.
+// Attempts to load a timed .lrc for the current track and apply it.
+// Search order: same-name as the audio file first (e.g. "Disc 1.lrc" for
+// "Disc 1.flac"), then the entry/track name formatted like the placeholder
+// ("Artist - Title.lrc"). Returns true when usable timed lyrics were applied.
 bool AimpLyricPlugin::TryLoadLocalLrc(IAIMPFileInfo* fi) {
     if (!fi || !m_window) return false;
-    IAIMPString* fileName = nullptr;
-    bool applied = false;
+
+    std::wstring audio_path, artist, title;
+    IAIMPString* str = nullptr;
     if (SUCCEEDED(fi->GetValueAsObject(AIMP_FILEINFO_PROPID_FILENAME,
-                                       IID_IAIMPString, (void**)&fileName)) && fileName) {
-        std::wstring path(fileName->GetData(), fileName->GetLength());
-        fileName->Release();
-        auto dot = path.rfind(L'.');
-        if (dot != std::wstring::npos) {
-            std::wstring lrc_path = path.substr(0, dot) + L".lrc";
-            HANDLE h = CreateFileW(lrc_path.c_str(), GENERIC_READ, FILE_SHARE_READ,
-                                   nullptr, OPEN_EXISTING, 0, nullptr);
-            if (h != INVALID_HANDLE_VALUE) {
-                DWORD size = GetFileSize(h, nullptr);
-                if (size > 0 && size < 512 * 1024) {
-                    std::string buf(size, '\0');
-                    DWORD read = 0;
-                    ReadFile(h, &buf[0], size, &read, nullptr);
-                    CloseHandle(h);
-                    LyricData data;
-                    // Only accept files with usable timestamp tags.
-                    if (ParseLRC(buf, data) && data.timed_lines > 0 && !data.lines.empty()) {
-                        LogLyric(L"local-lrc: " + lrc_path + L" applied, timed=" +
-                                 std::to_wstring(data.timed_lines) + L" lines=" +
-                                 std::to_wstring(data.lines.size()) + L" trans=" +
-                                 std::to_wstring(count_translations(data)));
-                        m_window->SetLyrics(data);
-                        applied = true;
-                    } else {
-                        LogLyric(L"local-lrc: " + lrc_path + L" read but not timed");
-                    }
-                } else {
-                    CloseHandle(h);
-                }
-            } else {
-                LogLyric(L"local-lrc: not found: " + lrc_path);
-            }
-        }
+                                       IID_IAIMPString, (void**)&str)) && str) {
+        audio_path.assign(str->GetData(), str->GetLength());
+        str->Release();
     }
-    return applied;
+    if (SUCCEEDED(fi->GetValueAsObject(AIMP_FILEINFO_PROPID_ARTIST,
+                                       IID_IAIMPString, (void**)&str)) && str) {
+        artist.assign(str->GetData(), str->GetLength());
+        str->Release();
+    }
+    if (SUCCEEDED(fi->GetValueAsObject(AIMP_FILEINFO_PROPID_TITLE,
+                                       IID_IAIMPString, (void**)&str)) && str) {
+        title.assign(str->GetData(), str->GetLength());
+        str->Release();
+    }
+
+    std::vector<std::wstring> candidates;
+    auto dot = audio_path.rfind(L'.');
+    if (dot != std::wstring::npos)
+        candidates.push_back(audio_path.substr(0, dot) + L".lrc");
+
+    if (!artist.empty() && !title.empty()) {
+        // Same directory as the audio file; entry name formatted like the
+        // placeholder ("Artist - Title.lrc").
+        auto slash = audio_path.find_last_of(L"\\/");
+        std::wstring dir = slash == std::wstring::npos ? L"" : audio_path.substr(0, slash + 1);
+        std::wstring base;
+        base.reserve(artist.size() + title.size() + 3);
+        base += artist;
+        base += L" - ";
+        base += title;
+        for (auto& ch : base) {
+            if (ch == L'\\' || ch == L'/' || ch == L':' || ch == L'*' ||
+                ch == L'?' || ch == L'"' || ch == L'<' || ch == L'>' || ch == L'|')
+                ch = L'_';
+        }
+        candidates.push_back(dir + base + L".lrc");
+    }
+
+    for (const auto& lrc_path : candidates) {
+        HANDLE h = CreateFileW(lrc_path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            LogLyric(L"local-lrc: not found: " + lrc_path);
+            continue;
+        }
+        DWORD size = GetFileSize(h, nullptr);
+        if (size <= 0 || size >= 512 * 1024) {
+            CloseHandle(h);
+            continue;
+        }
+        std::string buf(size, '\0');
+        DWORD read = 0;
+        ReadFile(h, &buf[0], size, &read, nullptr);
+        CloseHandle(h);
+        LyricData data;
+        // Only accept files with usable timestamp tags.
+        if (ParseLRC(buf, data) && data.timed_lines > 0 && !data.lines.empty()) {
+            LogLyric(L"local-lrc: " + lrc_path + L" applied, timed=" +
+                     std::to_wstring(data.timed_lines) + L" lines=" +
+                     std::to_wstring(data.lines.size()) + L" trans=" +
+                     std::to_wstring(count_translations(data)));
+            m_window->SetLyrics(data);
+            return true;
+        }
+        LogLyric(L"local-lrc: " + lrc_path + L" read but not timed");
+    }
+    return false;
 }
 
 // Starts the late-.lrc retry schedule (5 attempts at growing delays).

@@ -16,7 +16,7 @@ Install
 Alternatively, extract the archive and copy the aimp_desktop_lyric folder
 into the AIMP Plugins directory.
 
-Project: https://github.com/0x114514BB/aimp_desktop_lyric
-Issues:  https://github.com/0x114514BB/aimp_desktop_lyric/issues
+Project: https://github.com/cirtuslab/aimp_desktop_lyrics
+Issues:  https://github.com/cirtuslab/aimp_desktop_lyrics/issues
 
 Author: 0x114514BB

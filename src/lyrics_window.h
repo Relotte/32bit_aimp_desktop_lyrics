@@ -40,6 +40,16 @@ struct LyricTheme {
     float line_spacing           = 1.6f;
 };
 
+// Player transport commands issued from the context menu. Handled by the
+// plugin so the window itself stays decoupled from AIMP services.
+enum class PlayerCommand {
+    PlayPause,
+    Stop,
+    Prev,
+    Next,
+    ShowMainWindow,
+};
+
 class LyricsWindow {
 public:
     LyricsWindow();
@@ -51,7 +61,15 @@ public:
     void Close();
 
     void SetLyrics(const LyricData& data);
-    void SetPosition(int current_ms);
+    // Position report from AIMP. Normally only used to detect verse changes
+    // and far jumps; the in-verse progress runs on the local wall clock.
+    // force_resync = true re-anchors immediately (seek via
+    // AIMP_MSG_EVENT_PROPERTY_VALUE / AIMP_MSG_PROPERTY_PLAYER_POSITION).
+    void SetPosition(int current_ms, bool force_resync = false);
+    // Playback state from AIMP (AIMP_MSG_EVENT_PLAYER_STATE). While not
+    // playing, the pan clock is frozen: AIMP keeps broadcasting position
+    // updates even when paused, so the wall-clock animation must not run.
+    void SetPlaying(bool playing);
     void SetTheme(const LyricTheme& theme);
     const LyricTheme& GetTheme() const { return m_theme; }
 
@@ -76,6 +94,8 @@ public:
     std::function<void()> OnVisibilityChanged;
     // Called when "Settings..." is clicked in context menu
     std::function<void()> OnSettingsRequested;
+    // Called when a player control item is chosen in the context menu
+    std::function<void(PlayerCommand)> OnPlayerCommand;
     // Optional localization hook (key, fallback) -> translated text.
     std::function<std::wstring(const wchar_t*, const wchar_t*)> OnLocalize;
 
@@ -85,6 +105,7 @@ public:
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    static LRESULT CALLBACK UnlockBtnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp);
 
     bool InitD2D();
@@ -98,6 +119,10 @@ private:
     void TogglePin();
     void ShowContextMenu(int x, int y);
     void UpdatePanState();
+    void RefreshUnlockButtonMetrics(UINT dpi = 0);
+    void UpdateUnlockButton();
+    void ShowUnlockButton();
+    void HideUnlockButton();
 
     HWND m_hwnd = nullptr;
     int  m_width = 800, m_height = 120;
@@ -112,6 +137,10 @@ private:
     POINT      m_drag_offset = {0, 0};   // cursor offset from window origin
     bool       m_pinned = true;
     bool       m_locked = false;
+    bool       m_playing = true;
+    // Re-anchor on the next position that actually advances after a pause
+    // (including one inferred from repeated frozen position reports).
+    bool       m_resync_on_next_advance = false;
     bool       m_show_translation_manual = false;
     bool       m_show_translation = false;
 
@@ -126,11 +155,30 @@ private:
     // UPDATE_POSITION_HR), so the pan clock advances on a local ~60 fps
     // timer between those updates for smooth scrolling.
     static const UINT_PTR kAnimTimerId = 0x4C59;   // 'LY'
+    // If a reported position deviates from the wall-clock prediction by more
+    // than this, treat it as a seek and re-anchor the per-line clock. Kept in
+    // line with the ~0.5 s end-hold margin, which absorbs smaller jitter.
+    static const int kResyncThresholdMs = 500;
     UINT_PTR  m_anim_timer     = 0;
+    // Hover-to-unlock: when locked, a small button appears after the mouse
+    // hovers the window for 1 second; the button is a separate topmost
+    // window so it stays clickable while the overlay is mouse-transparent.
+    static const UINT_PTR kHoverTimerId  = 0x4C48;   // 'LH'
+    static const int      kHoverShowMs   = 1000;
+    UINT_PTR  m_hover_timer     = 0;
+    ULONGLONG m_hover_start     = 0;   // tick when the mouse entered the window
+    bool      m_hover_active    = false;
+    ULONGLONG m_hover_leave     = 0;   // tick when the mouse left the window
+    bool      m_btn_visible     = false;
+    HWND      m_unlock_btn      = nullptr;
+    int       m_unlock_btn_size = 0;   // scaled button size
+    UINT      m_unlock_btn_dpi  = 0;
+    HICON     m_unlock_icon     = nullptr;
+    bool      m_unlock_btn_hovered = false;
+    bool      m_unlock_btn_pressed = false;
     ULONGLONG m_anim_base_tick = 0;   // wall time of the last position resync
-    int       m_anim_base_ms   = 0;   // playback ms at the last resync
+    int       m_anim_base_ms   = -1;  // playback ms at the last resync (-1 = unset)
     int       m_anim_ms        = 0;   // interpolated clock used by pan_offset
-    ULONGLONG m_last_pos_tick  = 0;   // wall time of the last SetPosition
     void StartAnimTimer();
     void StopAnimTimer();
     void OnAnimTick();

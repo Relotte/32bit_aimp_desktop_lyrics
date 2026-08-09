@@ -808,7 +808,7 @@ HWND OptionsFrame::CreateFrame(HWND parent) {
             m_lbl_issue->SetValueAsInt32(AIMPUI_LABEL_PROPID_TEXTSTYLE,
                                          AIMPUI_FLAGS_FONT_UNDERLINE);
             m_lbl_issue->SetValueAsObject(AIMPUI_LABEL_PROPID_URL,
-                S(L"https://github.com/0x114514BB/aimp_desktop_lyric/issues"));
+                S(L"https://github.com/cirtuslab/aimp_desktop_lyrics/issues"));
         }
         m_ui_svc->CreateControl(m_form, row_footer, S(L"link_src"), nullptr,
                                 IID_IAIMPUILabel, (void**)&m_lbl_src);
@@ -823,7 +823,7 @@ HWND OptionsFrame::CreateFrame(HWND parent) {
             m_lbl_src->SetValueAsInt32(AIMPUI_LABEL_PROPID_TEXTSTYLE,
                                        AIMPUI_FLAGS_FONT_UNDERLINE);
             m_lbl_src->SetValueAsObject(AIMPUI_LABEL_PROPID_URL,
-                S(L"https://github.com/0x114514BB/aimp_desktop_lyric"));
+                S(L"https://github.com/cirtuslab/aimp_desktop_lyrics"));
         }
     }
 

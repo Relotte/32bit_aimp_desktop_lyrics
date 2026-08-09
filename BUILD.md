@@ -1,6 +1,6 @@
 # 构建 / Build
 
-[中文](#本地构建) | [English](#local-build)
+[中文](#本地构建) | [English](#local-build) | [Русский](#сборка)
 
 ## 本地构建
 
@@ -54,3 +54,33 @@ Outputs: `build/aimp_desktop_lyric.dll` (plugin) and
 
 To distribute, package the plugin as an `.aimppack` (a zip containing the
 `aimp_desktop_lyric` folder with the 64-bit DLL under `x64/` and `Langs/`).
+
+---
+
+## Сборка
+
+Требования: проверена следующая комбинация (более новые версии не
+проверялись, но обычно тоже подходят):
+
+- Windows 11
+- Visual Studio 2019 (16.11.23)
+- Windows 10 SDK (10.0.19041)
+- CMake (3.28.1)
+- Ninja (1.11.1)
+- AIMP SDK v5.40 ([Скачать](https://aimp.ru/?do=download&os=desktop&cat=sdk))
+
+Заголовочные файлы C++ из AIMP SDK ожидаются в `../Sources/Cpp`
+относительно этого репозитория (т.е. репозиторий расположен рядом с
+каталогом AIMP SDK). Чтобы указать другое расположение, передайте
+`-DAIMP_SDK_DIR=...`.
+
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+Результат: `build/aimp_desktop_lyric.dll` (плагин) и
+`build/test_lyrics_window.exe` (автономный тест).
+
+Для распространения упакуйте плагин в `.aimppack` (zip, содержащий папку
+`aimp_desktop_lyric` с 64-битной DLL в `x64/` и папкой `Langs/`).

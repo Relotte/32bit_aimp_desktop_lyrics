@@ -2,7 +2,191 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include <windowsx.h>
+
+#pragma comment(lib, "msimg32.lib")   // AlphaBlend
+
+// ---------------------------------------------------------------------------
+// Unlock button (separate topmost window)
+// ---------------------------------------------------------------------------
+
+static const wchar_t* kUnlockClassName = L"AimpLyricUnlockButton";
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+
+static UINT GetWindowDpiCompat(HWND hwnd) {
+    using GetDpiForWindowProc = UINT(WINAPI*)(HWND);
+    static const auto get_dpi_for_window =
+        reinterpret_cast<GetDpiForWindowProc>(GetProcAddress(
+            GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+    if (get_dpi_for_window && hwnd) {
+        const UINT dpi = get_dpi_for_window(hwnd);
+        if (dpi) return dpi;
+    }
+
+    HDC dc = GetDC(hwnd);
+    const UINT dpi = dc ? static_cast<UINT>(GetDeviceCaps(dc, LOGPIXELSX)) : 96;
+    if (dc) ReleaseDC(hwnd, dc);
+    return dpi ? dpi : 96;
+}
+
+static HICON LoadUnlockIcon(int icon_size) {
+    wchar_t module_path[MAX_PATH] = {};
+    if (!GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase),
+                            module_path, MAX_PATH))
+        return nullptr;
+
+    std::wstring dir(module_path);
+    const auto slash = dir.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return nullptr;
+    dir.resize(slash + 1);
+
+    // Packaged DLL: x64/../assets. Standalone development build:
+    // build/Release/../../assets. Also accept an asset beside the module.
+    const std::wstring candidates[] = {
+        dir + L"..\\assets\\unlock.ico",
+        dir + L"..\\..\\assets\\unlock.ico",
+        dir + L"assets\\unlock.ico",
+    };
+    for (const auto& path : candidates) {
+        HICON icon = static_cast<HICON>(LoadImageW(
+            nullptr, path.c_str(), IMAGE_ICON, icon_size, icon_size,
+            LR_LOADFROMFILE));
+        if (icon) return icon;
+    }
+    return nullptr;
+}
+
+LRESULT CALLBACK LyricsWindow::UnlockBtnProc(HWND hwnd, UINT msg, WPARAM wp,
+                                             LPARAM lp) {
+    LyricsWindow* self = (LyricsWindow*)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (msg == WM_NCCREATE) {
+        auto* cs = (CREATESTRUCTW*)lp;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+        self = (LyricsWindow*)cs->lpCreateParams;
+    }
+    if (!self) return DefWindowProcW(hwnd, msg, wp, lp);
+
+    auto refresh_visual = [self, hwnd]() {
+        const BYTE alpha = self->m_unlock_btn_pressed ? 238 :
+                           self->m_unlock_btn_hovered ? 245 : 220;
+        SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    };
+
+    switch (msg) {
+    case WM_NCHITTEST:
+        return HTCLIENT;   // button is always clickable
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_DPICHANGED:
+        self->RefreshUnlockButtonMetrics(HIWORD(wp));
+        self->UpdateUnlockButton();
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;   // WM_PAINT covers the complete rounded button
+    case WM_MOUSEMOVE: {
+        if (!self->m_unlock_btn_hovered) {
+            self->m_unlock_btn_hovered = true;
+            TRACKMOUSEEVENT tme = {};
+            tme.cbSize = sizeof(tme);
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = hwnd;
+            TrackMouseEvent(&tme);
+            refresh_visual();
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        self->m_unlock_btn_hovered = false;
+        refresh_visual();
+        return 0;
+    case WM_LBUTTONDOWN: {
+        self->m_unlock_btn_pressed = true;
+        SetCapture(hwnd);
+        refresh_visual();
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        const bool was_pressed = self->m_unlock_btn_pressed;
+        self->m_unlock_btn_pressed = false;
+        if (GetCapture() == hwnd) ReleaseCapture();
+
+        RECT rc = {};
+        GetClientRect(hwnd, &rc);
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (was_pressed && PtInRect(&rc, pt)) {
+            self->HideUnlockButton();
+            self->SetLocked(false);
+            self->NotifySettingsChanged();
+        } else {
+            refresh_visual();
+        }
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if (self->m_unlock_btn_pressed) {
+            self->m_unlock_btn_pressed = false;
+            refresh_visual();
+        }
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc = {};
+        GetClientRect(hwnd, &rc);
+        const int w = rc.right - rc.left;
+        const int h = rc.bottom - rc.top;
+        if (w > 0 && h > 0) {
+            const COLORREF bg_color = self->m_unlock_btn_pressed ?
+                RGB(20, 21, 24) : self->m_unlock_btn_hovered ?
+                RGB(43, 45, 52) : RGB(29, 30, 35);
+
+            HBRUSH bg = CreateSolidBrush(bg_color);
+            // The window region already supplies the rounded silhouette, so
+            // a full fill is clipped to it without adding a visible outline.
+            FillRect(dc, &rc, bg);
+            DeleteObject(bg);
+
+            const int icon_size = (std::max)(1, MulDiv(24, h, 44));
+            const int pressed_shift = self->m_unlock_btn_pressed ?
+                                      (std::max)(1, h / 44) : 0;
+            if (self->m_unlock_icon) {
+                DrawIconEx(dc, (w - icon_size) / 2 + pressed_shift,
+                           (h - icon_size) / 2 + pressed_shift,
+                           self->m_unlock_icon, icon_size, icon_size,
+                           0, nullptr, DI_NORMAL);
+            } else {
+                // Vector fallback for development builds where the packaged
+                // icon is not present yet.
+                HPEN glyph = CreatePen(PS_SOLID, (std::max)(2, h / 16),
+                                       RGB(245, 247, 250));
+                HGDIOBJ old_glyph = SelectObject(dc, glyph);
+                HGDIOBJ old_fill = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+                const int ox = pressed_shift;
+                RoundRect(dc, w * 27 / 100 + ox, h * 45 / 100 + ox,
+                          w * 73 / 100 + ox, h * 77 / 100 + ox,
+                          w / 8, h / 8);
+                MoveToEx(dc, w * 38 / 100 + ox, h * 46 / 100 + ox, nullptr);
+                POINT curve[] = {
+                    {w * 38 / 100 + ox, h * 21 / 100 + ox},
+                    {w * 68 / 100 + ox, h * 18 / 100 + ox},
+                    {w * 70 / 100 + ox, h * 38 / 100 + ox},
+                };
+                PolyBezierTo(dc, curve, 3);
+                SelectObject(dc, old_fill);
+                SelectObject(dc, old_glyph);
+                DeleteObject(glyph);
+            }
+        }
+
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    default:
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -62,8 +246,41 @@ bool LyricsWindow::Create(int width, int height) {
     ::SetWindowPos(m_hwnd, nullptr,
                    (sw - width) / 2, sh - height - 80,
                    0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    RefreshUnlockButtonMetrics(GetWindowDpiCompat(m_hwnd));
 
-    return InitD2D();
+    if (!InitD2D()) return false;
+
+    // Unlock button: a separate topmost popup so it can receive clicks while
+    // the locked overlay is mouse-transparent.
+    WNDCLASSEXW uc = {};
+    uc.cbSize        = sizeof(uc);
+    uc.style         = CS_HREDRAW | CS_VREDRAW;
+    uc.lpfnWndProc   = UnlockBtnProc;
+    uc.hInstance     = inst;
+    uc.hCursor       = LoadCursor(nullptr, IDC_HAND);
+    uc.hbrBackground = nullptr;
+    uc.lpszClassName = kUnlockClassName;
+    RegisterClassExW(&uc);
+
+    m_unlock_btn = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        kUnlockClassName, L"",
+        WS_POPUP,
+        0, 0, m_unlock_btn_size, m_unlock_btn_size,
+        m_hwnd, nullptr, inst, this);
+    if (!m_unlock_btn) return false;
+
+    // Rounded corners: clip the window region so the four corners are truly
+    // transparent (no black backdrop behind the rounded rect).
+    const int corner = MulDiv(11, static_cast<int>(m_unlock_btn_dpi), 96);
+    HRGN rgn = CreateRoundRectRgn(0, 0, m_unlock_btn_size + 1,
+                                  m_unlock_btn_size + 1,
+                                  corner * 2, corner * 2);
+    if (!SetWindowRgn(m_unlock_btn, rgn, TRUE)) DeleteObject(rgn);
+    SetLayeredWindowAttributes(m_unlock_btn, 0, 220, LWA_ALPHA);
+
+    ShowWindow(m_unlock_btn, SW_HIDE);
+    return true;
 }
 
 void LyricsWindow::Show() {
@@ -77,6 +294,7 @@ void LyricsWindow::Show() {
 void LyricsWindow::Hide() {
     if (!m_hwnd) return;
     m_visible = false;
+    HideUnlockButton();
     ShowWindow(m_hwnd, SW_HIDE);
     StopAnimTimer();
     if (OnVisibilityChanged) OnVisibilityChanged();
@@ -87,6 +305,14 @@ void LyricsWindow::Close() {
         StopAnimTimer();   // timer dies with the window anyway; keep state clean
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
+    }
+    if (m_unlock_btn) {
+        DestroyWindow(m_unlock_btn);
+        m_unlock_btn = nullptr;
+    }
+    if (m_unlock_icon) {
+        DestroyIcon(m_unlock_icon);
+        m_unlock_icon = nullptr;
     }
     DiscardD2D();
 }
@@ -112,18 +338,40 @@ void LyricsWindow::SetLyrics(const LyricData& data) {
     if (m_visible) Render();
 }
 
-void LyricsWindow::SetPosition(int current_ms) {
+void LyricsWindow::SetPosition(int current_ms, bool force_resync) {
     RenderLock lock(m_render_cs);
     int effective = current_ms + m_lyrics.offset_ms;
     int line = FindLineIndex(m_lyrics, effective);
 
-    // Resync the pan clock on every AIMP position update (this also covers
-    // pause/resume and seeks) and remember the wall time for pause detection.
     ULONGLONG now = GetTickCount64();
-    m_anim_base_ms   = current_ms;
-    m_anim_base_tick = now;
-    m_last_pos_tick  = now;
-    m_anim_ms        = current_ms;
+    // AIMP keeps broadcasting the same frozen position while paused. Treat a
+    // position identical to the previous report as a pause symptom and stop
+    // the animation (double insurance for a stale PLAYER_STATE).
+    const bool frozen = !force_resync && (current_ms == m_current_ms);
+    // A position far from the wall-clock prediction means a seek (or a missed
+    // line boundary): re-anchor. Normal playback stays within jitter.
+    const bool jumped =
+        std::abs(current_ms - (m_anim_base_ms + (int)(now - m_anim_base_tick))) >
+        kResyncThresholdMs;
+
+    // Anchor the per-line clock only on real boundaries (verse change, seek,
+    // explicit resync). Between anchors the progress runs on the local clock.
+    if (!frozen && (force_resync || m_resync_on_next_advance ||
+                    line != m_current_line || jumped)) {
+        m_anim_base_ms   = current_ms;
+        m_anim_base_tick = now;
+        m_anim_ms        = current_ms;
+        m_resync_on_next_advance = false;
+    } else if (frozen && m_playing && m_anim_timer && m_anim_base_ms >= 0) {
+        // Freeze the interpolated time that is already on screen. Snapping to
+        // current_ms here would move backwards by up to one HR update interval
+        // because the 60 fps clock is normally ahead of the last ~10 fps
+        // player report.
+        m_anim_ms = m_anim_base_ms + (int)(now - m_anim_base_tick);
+        m_anim_base_ms   = m_anim_ms;
+        m_anim_base_tick = now;
+        m_resync_on_next_advance = true;
+    }
 
     if (line != m_current_line) {
         m_current_line = line;
@@ -131,11 +379,34 @@ void LyricsWindow::SetPosition(int current_ms) {
         if (m_visible) Render();
     }
     m_current_ms = current_ms;
-    // Lines wider than the window pan with the timeline: run the local 60 fps
-    // timer while a pan is active (restarted on resume), and keep re-rendering
-    // on the ~10 fps position updates so the clock resyncs to AIMP.
-    if (m_pan_active) StartAnimTimer(); else StopAnimTimer();
+    if (!frozen && m_playing && m_pan_active) StartAnimTimer(); else StopAnimTimer();
     if (m_pan_active && m_visible) Render();
+}
+
+void LyricsWindow::SetPlaying(bool playing) {
+    RenderLock lock(m_render_cs);
+    if (playing == m_playing) return;
+    if (!playing) {
+        // Freeze at the currently displayed interpolated time. m_current_ms
+        // is only refreshed by AIMP at ~10 fps and can be about 100 ms behind,
+        // which made a panning line visibly spring backwards on pause.
+        const ULONGLONG now = GetTickCount64();
+        if (m_anim_timer && m_anim_base_ms >= 0) {
+            m_anim_ms = m_anim_base_ms + (int)(now - m_anim_base_tick);
+            m_anim_base_ms   = m_anim_ms;
+            m_anim_base_tick = now;
+        }
+        m_playing = false;
+        StopAnimTimer();
+        if (m_pan_active && m_visible) Render();
+        return;
+    }
+
+    m_playing = true;
+    // Wait for a position that has actually advanced before restarting. AIMP
+    // may emit one or more copies of the paused position immediately after
+    // the state change.
+    m_resync_on_next_advance = true;
 }
 
 // ---- Pan animation clock ---------------------------------------------------
@@ -152,17 +423,12 @@ void LyricsWindow::StopAnimTimer() {
     }
 }
 
-// Advances the pan clock at wall-clock rate between AIMP's ~10 fps position
-// updates, giving ~60 fps scrolling. If no fresh position arrives for a
-// while, playback is paused/stopped, so the animation freezes instead of
-// running off on its own clock.
+// Advances the pan clock at wall-clock rate from the last anchor, giving
+// ~60 fps scrolling. The anchor is refreshed on verse changes and seeks;
+// pause/stop freeze the clock via SetPlaying and the frozen-position guard.
 void LyricsWindow::OnAnimTick() {
     RenderLock lock(m_render_cs);
-    if (!m_hwnd || !m_visible || !m_pan_active) {
-        StopAnimTimer();
-        return;
-    }
-    if (GetTickCount64() - m_last_pos_tick > 250) {
+    if (!m_hwnd || !m_visible || !m_pan_active || !m_playing) {
         StopAnimTimer();
         return;
     }
@@ -220,9 +486,11 @@ void LyricsWindow::SetTheme(const LyricTheme& theme) {
 // ---------------------------------------------------------------------------
 
 void LyricsWindow::MoveTo(int x, int y) {
-    if (m_hwnd)
+    if (m_hwnd) {
         ::SetWindowPos(m_hwnd, nullptr, x, y, 0, 0,
                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        UpdateUnlockButton();
+    }
 }
 
 void LyricsWindow::GetPos(int& x, int& y) const {
@@ -261,6 +529,114 @@ void LyricsWindow::SetPinned(bool pinned) {
 void LyricsWindow::SetLocked(bool locked) {
     if (m_locked == locked) return;
     m_locked = locked;
+    // Locked = mouse-transparent: WS_EX_TRANSPARENT makes the window's
+    // hit-testing skip the overlay entirely (clicks reach whatever is
+    // underneath), and WM_NCHITTEST returns HTTRANSPARENT as a second line
+    // of defense for layered windows.
+    LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+    if (m_locked)
+        ex |= WS_EX_TRANSPARENT;
+    else
+        ex &= ~WS_EX_TRANSPARENT;
+    SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, ex);
+    if (m_locked) {
+        m_hover_active = false;
+        m_hover_start  = GetTickCount64();
+        m_hover_leave  = 0;
+        m_btn_visible  = false;
+        if (!m_hover_timer && m_hwnd)
+            m_hover_timer = SetTimer(m_hwnd, kHoverTimerId, 200, nullptr);
+    } else {
+        HideUnlockButton();
+        m_btn_visible = false;
+        if (m_hover_timer && m_hwnd) {
+            KillTimer(m_hwnd, kHoverTimerId);
+            m_hover_timer = 0;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hover-to-unlock
+// ---------------------------------------------------------------------------
+
+void LyricsWindow::RefreshUnlockButtonMetrics(UINT dpi) {
+    if (!dpi) dpi = GetWindowDpiCompat(m_hwnd);
+    if (!dpi) dpi = 96;
+
+    const int button_size = (std::max)(1, MulDiv(44, dpi, 96));
+    const int icon_size = (std::max)(1, MulDiv(24, dpi, 96));
+    if (dpi == m_unlock_btn_dpi && button_size == m_unlock_btn_size &&
+        m_unlock_icon)
+        return;
+
+    HICON icon = LoadUnlockIcon(icon_size);
+    if (icon) {
+        if (m_unlock_icon) DestroyIcon(m_unlock_icon);
+        m_unlock_icon = icon;
+    }
+    m_unlock_btn_dpi = dpi;
+    m_unlock_btn_size = button_size;
+
+    if (m_unlock_btn) {
+        const int corner = MulDiv(11, static_cast<int>(dpi), 96);
+        HRGN rgn = CreateRoundRectRgn(0, 0, button_size + 1,
+                                      button_size + 1,
+                                      corner * 2, corner * 2);
+        if (!SetWindowRgn(m_unlock_btn, rgn, TRUE)) DeleteObject(rgn);
+    }
+}
+
+void LyricsWindow::UpdateUnlockButton() {
+    if (!m_unlock_btn || !m_hwnd) return;
+    RefreshUnlockButtonMetrics();
+    RECT r = {};
+    GetWindowRect(m_hwnd, &r);
+
+    MONITORINFO mi = {};
+    mi.cbSize = sizeof(mi);
+    HMONITOR monitor = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+    if (!GetMonitorInfoW(monitor, &mi))
+        mi.rcWork = {0, 0, GetSystemMetrics(SM_CXSCREEN),
+                    GetSystemMetrics(SM_CYSCREEN)};
+
+    // Center above the overlay, clamped to the current monitor's work area.
+    // At the top edge, place it just inside the overlay so it never disappears
+    // off-screen.
+    int gap = MulDiv(4, static_cast<int>(m_unlock_btn_dpi), 96);
+    int x = r.left + (r.right - r.left - m_unlock_btn_size) / 2;
+    int y = r.top - m_unlock_btn_size - gap;
+    const int work_left   = static_cast<int>(mi.rcWork.left);
+    const int work_top    = static_cast<int>(mi.rcWork.top);
+    const int work_right  = static_cast<int>(mi.rcWork.right);
+    const int work_bottom = static_cast<int>(mi.rcWork.bottom);
+    x = (std::max)(work_left,
+                   (std::min)(x, work_right - m_unlock_btn_size));
+    if (y < work_top) y = r.top + gap;
+    y = (std::max)(work_top,
+                   (std::min)(y, work_bottom - m_unlock_btn_size));
+    ::SetWindowPos(m_unlock_btn, HWND_TOPMOST, x, y,
+                   m_unlock_btn_size, m_unlock_btn_size,
+                   SWP_NOACTIVATE);
+}
+
+void LyricsWindow::ShowUnlockButton() {
+    if (!m_unlock_btn || !m_locked || !m_visible) return;
+    m_unlock_btn_hovered = false;
+    m_unlock_btn_pressed = false;
+    SetLayeredWindowAttributes(m_unlock_btn, 0, 220, LWA_ALPHA);
+    UpdateUnlockButton();
+    ShowWindow(m_unlock_btn, SW_SHOWNOACTIVATE);
+    m_btn_visible = true;
+    InvalidateRect(m_unlock_btn, nullptr, FALSE);
+}
+
+void LyricsWindow::HideUnlockButton() {
+    if (m_unlock_btn && IsWindowVisible(m_unlock_btn))
+        ShowWindow(m_unlock_btn, SW_HIDE);
+    m_btn_visible = false;
+    m_unlock_btn_hovered = false;
+    m_unlock_btn_pressed = false;
 }
 
 void LyricsWindow::SetShowTranslation(bool show, bool manual) {
@@ -630,6 +1006,14 @@ void LyricsWindow::ShowContextMenu(int x, int y) {
     // Show translation (bilingual) - same state as the options page.
     AppendMenuW(menu, MF_STRING | (m_show_translation ? MF_CHECKED : 0), 5,
                 L(L"ShowTranslation", L"Show Translation").c_str());
+    // Playback control
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 6, L(L"PlayPause", L"Play/Pause").c_str());
+    AppendMenuW(menu, MF_STRING, 7, L(L"StopTrack", L"Stop").c_str());
+    AppendMenuW(menu, MF_STRING, 8, L(L"PrevTrack", L"Previous").c_str());
+    AppendMenuW(menu, MF_STRING, 9, L(L"NextTrack", L"Next").c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 10, L(L"OpenMainWindow", L"Open Main Window").c_str());
 
     POINT pt = {x, y};
     ClientToScreen(m_hwnd, &pt);
@@ -650,6 +1034,21 @@ void LyricsWindow::ShowContextMenu(int x, int y) {
     case 5:  // Show Translation
         SetShowTranslation(!m_show_translation, true);
         NotifySettingsChanged();
+        break;
+    case 6:  // Play / Pause
+        if (OnPlayerCommand) OnPlayerCommand(PlayerCommand::PlayPause);
+        break;
+    case 7:  // Stop
+        if (OnPlayerCommand) OnPlayerCommand(PlayerCommand::Stop);
+        break;
+    case 8:  // Previous
+        if (OnPlayerCommand) OnPlayerCommand(PlayerCommand::Prev);
+        break;
+    case 9:  // Next
+        if (OnPlayerCommand) OnPlayerCommand(PlayerCommand::Next);
+        break;
+    case 10: // Open main window
+        if (OnPlayerCommand) OnPlayerCommand(PlayerCommand::ShowMainWindow);
         break;
     }
 }
@@ -772,7 +1171,7 @@ bool LyricsWindow::LoadSettings(const std::wstring& path) {
     m_theme.text_current_end.a = m_theme.text_current.a;
     m_theme.text_next_end.a    = m_theme.text_next.a;
     m_pinned                  = read_int(raw, "pinned", 1) != 0;
-    m_locked                  = read_int(raw, "locked", 0) != 0;
+    const bool locked         = read_int(raw, "locked", 0) != 0;
     m_show_translation        = read_int(raw, "show_translation", 0) != 0;
 
     if (m_theme.font_name.empty()) m_theme.font_name = L"\u5FAE\u8F6F\u96C5\u9ED1";
@@ -784,6 +1183,10 @@ bool LyricsWindow::LoadSettings(const std::wstring& path) {
     SetWindowLongPtr(m_hwnd, GWL_EXSTYLE, ex);
     ::SetWindowPos(m_hwnd, m_pinned ? HWND_TOPMOST : HWND_NOTOPMOST,
                    0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    // Route through SetLocked() so the mouse-transparent style and the
+    // hover timer are applied consistently with runtime lock/unlock.
+    if (locked != m_locked)
+        SetLocked(locked);
     return true;
 }
 
@@ -811,6 +1214,12 @@ LRESULT LyricsWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CREATE:
         return 0;
 
+    case WM_NCHITTEST:
+        // When locked, mouse clicks pass through the window (HTTRANSPARENT)
+        // so they reach whatever is underneath; when unlocked the whole
+        // window is a client area so dragging and the context menu work.
+        return m_locked ? HTTRANSPARENT : HTCLIENT;
+
     case WM_DESTROY:
         m_hwnd = nullptr;
         PostQuitMessage(0);
@@ -819,7 +1228,7 @@ LRESULT LyricsWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN:
         x = GET_X_LPARAM(lp);
         y = GET_Y_LPARAM(lp);
-        if (m_locked) return 0;   // position locked
+        if (m_locked) return 0;   // position locked (clicks pass through)
         {
             POINT pt;
             GetCursorPos(&pt);
@@ -862,6 +1271,41 @@ LRESULT LyricsWindow::HandleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kAnimTimerId) {
             OnAnimTick();
+            return 0;
+        }
+        if (wp == kHoverTimerId && m_locked) {
+            POINT pt;
+            GetCursorPos(&pt);
+            RECT wr;
+            GetWindowRect(m_hwnd, &wr);
+            bool inside = PtInRect(&wr, pt);
+            if (m_unlock_btn && IsWindowVisible(m_unlock_btn)) {
+                RECT br;
+                GetWindowRect(m_unlock_btn, &br);
+                inside = inside || PtInRect(&br, pt);
+            }
+            ULONGLONG now = GetTickCount64();
+            if (inside) {
+                m_hover_leave = 0;
+                if (!m_hover_active) {
+                    m_hover_start = now;
+                    m_hover_active = true;
+                } else if (!m_btn_visible &&
+                           now - m_hover_start >= (ULONGLONG)kHoverShowMs) {
+                    ShowUnlockButton();
+                }
+            } else {
+                // Mouse left: hide the button only after the same 1 s grace
+                // period, so brief trips off the overlay don't
+                // dismiss it.
+                if (m_hover_leave == 0) {
+                    m_hover_leave = now;
+                    m_hover_active = false;
+                } else if (now - m_hover_leave >= (ULONGLONG)kHoverShowMs) {
+                    HideUnlockButton();
+                    m_hover_leave = 0;
+                }
+            }
             return 0;
         }
         return DefWindowProc(m_hwnd, msg, wp, lp);

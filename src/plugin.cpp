@@ -200,12 +200,40 @@ void AimpLyricPlugin::EnsureWindow() {
         return;
     }
     LoadAimpConfig();
+    if (m_player && m_window)
+        m_window->SetPlaying(m_player->GetState() == AIMP_PLAYER_STATE_PLAYING);
     m_window->OnSettingsChanged = [this]() { SaveAimpConfig(); };
     m_window->OnSettingsRequested = [this]() {
         // Right-click menu "Settings..." opens the plugin page in AIMP's
         // options dialog (same as the wrench icon).
         if (m_opt_svc && m_options_frame)
             m_opt_svc->FrameShow(m_options_frame, TRUE);
+    };
+    m_window->OnPlayerCommand = [this](PlayerCommand cmd) {
+        if (!m_dispatcher) return;
+        switch (cmd) {
+        case PlayerCommand::PlayPause:
+            m_dispatcher->Send(AIMP_MSG_CMD_PLAYPAUSE, 0, nullptr);
+            break;
+        case PlayerCommand::Stop:
+            m_dispatcher->Send(AIMP_MSG_CMD_STOP, 0, nullptr);
+            break;
+        case PlayerCommand::Prev:
+            m_dispatcher->Send(AIMP_MSG_CMD_PREV, 0, nullptr);
+            break;
+        case PlayerCommand::Next:
+            m_dispatcher->Send(AIMP_MSG_CMD_NEXT, 0, nullptr);
+            break;
+        case PlayerCommand::ShowMainWindow: {
+            HWND hwnd = nullptr;
+            m_dispatcher->Send(AIMP_MSG_PROPERTY_HWND, AIMP_MPH_MAINFORM, &hwnd);
+            if (hwnd) {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+            }
+            break;
+        }
+        }
     };
     m_window->OnLocalize = [this](const wchar_t* key, const wchar_t* fb) {
         return Tr(key, fb);
@@ -221,8 +249,8 @@ void AimpLyricPlugin::EnsureWindow() {
 // IAIMPMessageHook
 // ---------------------------------------------------------------------------
 
-void WINAPI AimpLyricPlugin::CoreMessage(LongWord AMessage, int /*AParam1*/,
-                                          void* /*AParam2*/, HRESULT* /*AResult*/) {
+void WINAPI AimpLyricPlugin::CoreMessage(LongWord AMessage, int AParam1,
+                                          void* AParam2, HRESULT* /*AResult*/) {
     switch (AMessage) {
     case AIMP_MSG_EVENT_STREAM_START:
     case AIMP_MSG_EVENT_PLAYING_FILE_INFO:
@@ -237,6 +265,22 @@ void WINAPI AimpLyricPlugin::CoreMessage(LongWord AMessage, int /*AParam1*/,
                 m_window->SetPosition((int)(pos * 1000.0));
         }
         CheckLrcReload();
+        break;
+
+    case AIMP_MSG_EVENT_PLAYER_STATE:
+        if (m_window)
+            m_window->SetPlaying(AParam1 == AIMP_PLAYER_STATE_PLAYING);
+        break;
+
+    case AIMP_MSG_EVENT_PROPERTY_VALUE:
+        // Fires when the user changes the track position (progress bar drag):
+        // AParam2 points to the new position in seconds. Re-anchor the pan
+        // clock immediately; the sanity check in SetPosition is the backup.
+        if (AParam1 == AIMP_MSG_PROPERTY_PLAYER_POSITION && AParam2 &&
+            m_window && m_window->IsVisible()) {
+            const float sec = *static_cast<const float*>(AParam2);
+            m_window->SetPosition((int)(sec * 1000.0f), true);
+        }
         break;
 
     case AIMP_MSG_EVENT_PLAYER_UPDATE_POSITION:   // ~1 Hz fallback clock
@@ -607,9 +651,17 @@ void AimpLyricPlugin::FetchLyrics() {
     // the previous song are never left on screen.
     show_no_lyrics(m_window, fi);
 
-    // 1) Embedded lyrics (AIMP_FILEINFO_PROPID_LYRICS = 21). Synced LRC wins
-    // immediately; plain text is demoted to a fallback so a local timed .lrc
-    // takes priority over untimed embedded text.
+    // 1) Local .lrc has the highest priority (same path, .lrc extension, or
+    // "Artist - Title.lrc"). It may not exist yet if an external plugin is
+    // still downloading it, so failure starts a short background retry
+    // schedule (see CheckLrcReload).
+    if (TryLoadLocalLrc(fi)) {
+        fi->Release();
+        return;
+    }
+
+    // 2) Embedded lyrics (AIMP_FILEINFO_PROPID_LYRICS = 21). Synced lyrics
+    // win immediately; plain text is demoted to a fallback below.
     std::wstring embedded_text;
     LyricData embedded_plain;
     {
@@ -628,14 +680,6 @@ void AimpLyricPlugin::FetchLyrics() {
     }
     LogLyric(L"embedded: " + std::to_wstring(embedded_text.size()) +
              L" chars, not synced (kept as fallback)");
-
-    // 2) Try local .lrc file (same path, .lrc extension). It may not exist
-    // yet if an external plugin is still downloading it, so failure starts a
-    // short background retry schedule (see CheckLrcReload).
-    if (TryLoadLocalLrc(fi)) {
-        fi->Release();
-        return;
-    }
 
     // 3) Fallback: untimed embedded plain text (before the online service).
     if (emb_state == 2) {

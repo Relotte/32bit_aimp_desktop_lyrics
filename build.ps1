@@ -40,9 +40,11 @@ if (-not (Test-Path (Join-Path $sdkRoot 'Cpp'))) {
 $buildDir = Join-Path $RepoRoot 'build'
 Write-Host 'Configuring CMake ...'
 cmake -S $RepoRoot -B $buildDir -A x64
+if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
 
 Write-Host 'Building (Release) ...'
 cmake --build $buildDir --config Release
+if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)" }
 
 Write-Host 'Running unit tests ...'
 $testExe = Join-Path $buildDir 'Release\test_parse_lrc.exe'
@@ -66,6 +68,8 @@ if (Test-Path $packRoot) {
 $pkg = Join-Path $packRoot 'aimp_desktop_lyric'
 New-Item -ItemType Directory -Path (Join-Path $pkg 'Langs') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $pkg 'x64') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $pkg 'assets') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets\unlock.ico') -Destination (Join-Path $pkg 'assets\unlock.ico')
 
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'packaging\ReadMe.txt') -Destination $pkg
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'Langs\english.lng') -Destination (Join-Path $pkg 'Langs')

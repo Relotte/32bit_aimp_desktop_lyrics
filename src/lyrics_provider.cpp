@@ -57,6 +57,43 @@ static std::wstring trim(const std::wstring& s) {
     return s.substr(b, e - b);
 }
 
+// Enhanced LRC word timestamps look like <mm:ss[.fff]> (fraction precision
+// varies: <03:46.300>, <03:46.3>, <03:46>). Strip them from the displayed
+// text; word-level highlighting is not implemented yet. A colon is required
+// so ordinary text like "<3" or "<1.2>" is never mistaken for a tag.
+static std::wstring strip_word_tags(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        if (s[i] == L'<') {
+            auto close = s.find(L'>', i + 1);
+            if (close != std::wstring::npos) {
+                std::wstring inner = s.substr(i + 1, close - i - 1);
+                auto colon = inner.find(L':');
+                if (colon != std::wstring::npos) {
+                    std::wstring sec = inner.substr(colon + 1);
+                    auto dot = sec.find(L'.');
+                    bool ok = all_digits(inner.substr(0, colon));
+                    if (ok && dot == std::wstring::npos) {
+                        ok = all_digits(sec);
+                    } else if (ok) {
+                        ok = all_digits(sec.substr(0, dot)) &&
+                             all_digits(sec.substr(dot + 1)) &&
+                             sec.find(L'.', dot + 1) == std::wstring::npos;
+                    }
+                    if (ok) {
+                        i = close + 1;   // skip the whole <...> tag
+                        continue;
+                    }
+                }
+            }
+        }
+        out += s[i++];
+    }
+    return out;
+}
+
 static bool parse_meta(const std::wstring& line, LyricData& out) {
     if (line.size() < 4 || line[0] != L'[') return false;
     auto close = line.find(L']', 1);
@@ -117,6 +154,7 @@ bool ParseLRC(const std::wstring& content, LyricData& out) {
 
         if (!stamps.empty()) {
             auto text = trim(line.substr(pos));
+            text = strip_word_tags(text);
             // Ignore empty lyric lines (e.g. "[00:05.00]") - they carry no
             // text and would otherwise blank the display.
             if (!text.empty()) {
@@ -130,7 +168,7 @@ bool ParseLRC(const std::wstring& content, LyricData& out) {
             // Not a timed line - maybe meta
             if (!parse_meta(line, out)) {
                 // Fallback: treat as untimed lyric
-                raw.push_back({0, line});
+                raw.push_back({0, strip_word_tags(line)});
                 raw_timed.push_back(false);
             }
         }

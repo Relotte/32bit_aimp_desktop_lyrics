@@ -75,6 +75,43 @@ static void CheckGarbage(const std::string& raw) {
     if (!pass) ++g_failures;
 }
 
+static void CheckEnhancedLrc(const std::wstring& content,
+                             const std::wstring& expected_text,
+                             int expected_ms) {
+    LyricData data;
+    const bool ok = ParseLRC(content, data);
+    const bool pass = ok && data.timed_lines == 1 && data.lines.size() == 1 &&
+                      data.lines[0].text == expected_text &&
+                      data.lines[0].time_ms == expected_ms;
+    const std::wstring shown =
+        (pass || data.lines.empty()) ? expected_text : data.lines[0].text;
+    std::printf("%-40s %s text=%s\n", "(enhanced lrc strip)",
+                pass ? "OK  " : "FAIL", WToUtf8(shown).c_str());
+    if (!pass) ++g_failures;
+}
+
+static void CheckEnhancedBilingual(const std::string& path) {
+    LyricData data;
+    const bool ok = ParseLRC(ReadFile(path), data);
+    // 9 original+translation pairs plus one original-only line:
+    // 19 timed entries in total, merged into 10 lines. Word tags must be
+    // stripped from the originals and the translation pairing preserved.
+    const bool pass = ok &&
+        data.timed_lines == 19 && data.lines.size() == 10 &&
+        data.lines[0].time_ms == 20570 &&
+        data.lines[0].text ==
+            L"\u521D\u3081\u3066\u306E\u30EB\u30FC\u30D6\u30EB\u306F" &&
+        data.lines[0].translation ==
+            L"\u7B2C\u4E00\u6B21\u53BB\u5362\u6D6E\u5BAB\u65F6" &&
+        data.lines[9].text ==
+            L"\uFF08Can you give me one last kiss\uFF1F\uFF09" &&
+        data.lines[9].translation.empty();
+    std::printf("%-40s %s timed=%d lines=%d\n", path.c_str(),
+                pass ? "OK  " : "FAIL", data.timed_lines,
+                static_cast<int>(data.lines.size()));
+    if (!pass) ++g_failures;
+}
+
 int main(int argc, char** argv) {
     const std::string test_dir =
         argc > 1 ? argv[1] : (ExeDir() + "\\..\\test");
@@ -91,6 +128,21 @@ int main(int argc, char** argv) {
     CheckSynced(test_dir + "\\demo1.lrc");
     CheckSynced(test_dir + "\\bilingual.lrc");
     CheckSynced(test_dir + "\\dummy.lrc");
+    CheckEnhancedBilingual(test_dir + "\\enhanced_bilingual.lrc");
+
+    // Enhanced LRC: inline <mm:ss.fff> word timestamps must be stripped from
+    // the display text (fraction precision varies).
+    CheckEnhancedLrc(
+        L"[03:45.910]\u5439<03:46.300>\u3044<03:46.490>\u3066<03:46.580>\u3044"
+        L"<03:47.030>\u3063<03:47.150>\u305F<03:48.180>\u98A8<03:48.650>\u306E"
+        L"<03:49.020>\u5F8C<03:49.600>\u3092<03:50.150>",
+        L"\u5439\u3044\u3066\u3044\u3063\u305F\u98A8\u306E\u5F8C\u3092",
+        3 * 60000 + 45 * 1000 + 910);
+    // Variable precision plus a non-timestamp "<...>" that must survive.
+    CheckEnhancedLrc(
+        L"[00:01.00]a<00:02>b<00:03.5>c<00:04.25>d I <3 you",
+        L"abcd I <3 you",
+        1000);
 
     CheckGarbage(std::string(64, '\x80'));
 

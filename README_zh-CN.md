@@ -1,9 +1,9 @@
-# AIMP Desktop Lyric
+# AIMP Desktop Lyrics
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 | [Русский](README_ru-RU.md)
 
 ![Language](https://img.shields.io/badge/language-C%2B%2B-00599C)
-![Version](https://img.shields.io/github/v/release/0x114514BB/aimp_desktop_lyric?label=version&color=blue)
+![Version](https://img.shields.io/github/v/release/cirtuslab/aimp_desktop_lyrics?label=version&color=blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![AIMP](https://img.shields.io/badge/AIMP-5%2B-orange)
 
@@ -18,13 +18,18 @@
 - CUE 曲目内嵌歌词为空时，回退读取本地 `.lrc`，不再显示空白歌词。
 - 本地 `.lrc` 查找顺序：先按音频文件名（如 `Disc 1.lrc`），再按条目名
   （`歌手 - 歌名.lrc`），CUE 曲目按标题命名的 LRC 也能被找到。
+- 可用的本地定时 `.lrc` 现在优先于内嵌歌词；在逐字高亮实现前，增强
+  LRC 的字词时间标签不会再显示在歌词文本中。
+- 长句滚动加入 seek 感知的时钟重锚与暂停/恢复冻结，修复暂停时向后回弹。
+- 右键菜单增加本地化播放控制；锁定模式支持点击穿透，并加入适配 DPI、带交互反馈的悬停解锁按钮。
+- 为迁移后的 `cirtuslab/aimp_desktop_lyrics` 项目完善 CI/Release 打包及中、英、俄文档。
 
 完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 功能特性
 
 - 同步 LRC 歌词：内嵌、本地 `.lrc`、AIMP 歌词服务
-  （内嵌歌词优先级高于本地 `.lrc` 文件）
+  （本地 `.lrc` 文件优先级高于内嵌歌词）
 - 支持双语歌词，自动识别 `GBK`、`UTF-8` 和 `Shift-JIS` 编码
 - 无歌词时显示“歌手 - 歌名”
 - 预置配色方案及自定义调色板

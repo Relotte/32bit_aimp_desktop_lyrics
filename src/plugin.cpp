@@ -4,6 +4,9 @@
 #include "apiMenu.h"
 #include "lyrics_provider.h"
 
+#include <commctrl.h>
+#include <shellapi.h>
+
 // ---------------------------------------------------------------------------
 // IUnknown
 // ---------------------------------------------------------------------------
@@ -47,7 +50,7 @@ TChar* WINAPI AimpLyricPlugin::InfoGet(int Index) {
     case AIMP_PLUGIN_INFO_AUTHOR:
         return (TChar*)L"0x114514BB";
     case AIMP_PLUGIN_INFO_SHORT_DESCRIPTION:
-        return (TChar*)L"[v1.0.1] Desktop lyrics overlay.";
+        return (TChar*)L"[v1.0.2] Desktop lyrics overlay.";
     default:
         return nullptr;
     }
@@ -83,6 +86,7 @@ HRESULT WINAPI AimpLyricPlugin::Initialize(IAIMPCore* Core) {
 
     // Create lyrics window eagerly
     EnsureWindow();
+    MaybeShowWin7PlatformUpdatePrompt();
 
     // Register options frame (appears inside AIMP Preferences). We keep a
     // pointer so the wrench icon can jump straight to this page.
@@ -245,6 +249,68 @@ void AimpLyricPlugin::EnsureWindow() {
     m_window_created = true;
 }
 
+void AimpLyricPlugin::MaybeShowWin7PlatformUpdatePrompt() {
+    if (!m_window || !m_window->NeedsWin7PlatformUpdate() ||
+        m_suppress_win7_platform_update_prompt ||
+        m_win7_platform_update_prompt_shown)
+        return;
+    m_win7_platform_update_prompt_shown = true;
+
+    HWND owner = nullptr;
+    if (m_dispatcher)
+        m_dispatcher->Send(AIMP_MSG_PROPERTY_HWND, AIMP_MPH_MAINFORM, &owner);
+
+    const std::wstring title = Tr(
+        L"PlatformUpdateTitle", L"Windows 7 Platform Update");
+    const std::wstring instruction = Tr(
+        L"PlatformUpdateInstruction", L"Direct2D 1.1 is not available");
+    const std::wstring content = Tr(
+        L"PlatformUpdateContent",
+        L"Desktop Lyrics has switched to the Direct2D 1.0 compatibility "
+        L"renderer. Install the Platform Update for Windows 7 SP1 "
+        L"(KB2670838) to enable the modern renderer and future soft-shadow "
+        L"and glow effects.");
+    const std::wstring open_button = Tr(
+        L"PlatformUpdateOpen", L"Open Microsoft support page");
+    const std::wstring later_button = Tr(
+        L"PlatformUpdateLater", L"Not now");
+    const std::wstring suppress_text = Tr(
+        L"PlatformUpdateDontShow", L"Don't show this again");
+
+    const TASKDIALOG_BUTTON buttons[] = {
+        {1001, open_button.c_str()},
+        {IDCANCEL, later_button.c_str()},
+    };
+    TASKDIALOGCONFIG config = {};
+    config.cbSize = sizeof(config);
+    config.hwndParent = owner;
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION |
+                     TDF_POSITION_RELATIVE_TO_WINDOW |
+                     TDF_SIZE_TO_CONTENT;
+    config.pszWindowTitle = title.c_str();
+    config.pszMainIcon = TD_WARNING_ICON;
+    config.pszMainInstruction = instruction.c_str();
+    config.pszContent = content.c_str();
+    config.cButtons = ARRAYSIZE(buttons);
+    config.pButtons = buttons;
+    config.nDefaultButton = IDCANCEL;
+    config.pszVerificationText = suppress_text.c_str();
+
+    int selected_button = IDCANCEL;
+    BOOL suppress = FALSE;
+    const HRESULT hr = TaskDialogIndirect(&config, &selected_button, nullptr,
+                                          &suppress);
+    if (SUCCEEDED(hr) && suppress) {
+        m_suppress_win7_platform_update_prompt = true;
+        SaveAimpConfig();
+    }
+    if (SUCCEEDED(hr) && selected_button == 1001) {
+        ShellExecuteW(owner, L"open",
+            L"https://support.microsoft.com/topic/platform-update-for-windows-7-sp1-and-windows-server-2008-r2-sp1-d97da9ca-c15c-b21f-ebb0-838f7be8d9f6",
+            nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // IAIMPMessageHook
 // ---------------------------------------------------------------------------
@@ -370,6 +436,9 @@ void AimpLyricPlugin::LoadAimpConfig() {
         return def;
     };
 
+    m_suppress_win7_platform_update_prompt =
+        rd_int(L"Compatibility\\SuppressWin7PlatformUpdatePrompt", 0) != 0;
+
     LyricTheme t = m_window->GetTheme();   // copy, so SetTheme() can rebuild fonts
     t.font_name         = rd_str(L"Lyrics\\FontName", L"\u5FAE\u8F6F\u96C5\u9ED1");
     t.font_weight       = (DWRITE_FONT_WEIGHT)rd_int(L"Lyrics\\FontWeight", (int)DWRITE_FONT_WEIGHT_REGULAR);
@@ -383,6 +452,9 @@ void AimpLyricPlugin::LoadAimpConfig() {
     t.outline           = rd_clr(L"Lyrics\\ColorOutline", {0,0,0,0.75f});
     t.outline_next      = rd_clr(L"Lyrics\\ColorOutlineNext", {0,0,0,0.75f});
     t.gradient_enabled  = rd_int(L"Lyrics\\GradientEnabled", 1) != 0;
+    t.background_enabled = rd_int(L"Lyrics\\BackgroundEnabled", 0) != 0;
+    t.background         = rd_clr(L"Lyrics\\BackgroundColor", {0,0,0,0.45f});
+    t.line_fade_enabled  = rd_int(L"Lyrics\\LineFadeEnabled", 1) != 0;
     t.custom_text_current     = rd_clr(L"Lyrics\\CustomColorCurrent", {0,1,1,1});
     t.custom_text_next        = rd_clr(L"Lyrics\\CustomColorNext", {0.5019608f,1,1,1});
     t.custom_text_current_end = rd_clr(L"Lyrics\\CustomColorCurrentEnd", {1,0.5019608f,0.7529412f,1});
@@ -409,6 +481,10 @@ void AimpLyricPlugin::LoadAimpConfig() {
     t.outline_next.a = opacity_next * 0.75f;
     t.text_current_end.a = t.text_current.a;
     t.text_next_end.a    = t.text_next.a;
+    float background_opacity = rd_flt(L"Lyrics\\BackgroundOpacity", 0.45f);
+    if (background_opacity < 0.0f) background_opacity = 0.0f;
+    if (background_opacity > 1.0f) background_opacity = 1.0f;
+    t.background.a = background_opacity;
 
     m_window->SetTheme(t);
     m_window->SetPinned(rd_int(L"Lyrics\\Pinned", 1) != 0);
@@ -454,6 +530,10 @@ void AimpLyricPlugin::SaveAimpConfig() {
     wr_clr(L"Lyrics\\ColorOutline",   t.outline);
     wr_clr(L"Lyrics\\ColorOutlineNext", t.outline_next);
     wr_int(L"Lyrics\\GradientEnabled", t.gradient_enabled ? 1 : 0);
+    wr_int(L"Lyrics\\BackgroundEnabled", t.background_enabled ? 1 : 0);
+    wr_clr(L"Lyrics\\BackgroundColor", t.background);
+    wr_flt(L"Lyrics\\BackgroundOpacity", t.background.a);
+    wr_int(L"Lyrics\\LineFadeEnabled", t.line_fade_enabled ? 1 : 0);
     wr_int(L"Lyrics\\ColorScheme",     t.color_scheme);
     // Keep a separate copy of the custom palette so presets can't destroy it.
     if (t.color_scheme == kLyricCustomIndex) {
@@ -468,6 +548,8 @@ void AimpLyricPlugin::SaveAimpConfig() {
     wr_int(L"Lyrics\\Pinned",         m_window->IsPinned() ? 1 : 0);
     wr_int(L"Lyrics\\Locked",         m_window->IsLocked() ? 1 : 0);
     wr_int(L"Lyrics\\ShowTranslation", m_window->IsShowTranslation() ? 1 : 0);
+    wr_int(L"Compatibility\\SuppressWin7PlatformUpdatePrompt",
+           m_suppress_win7_platform_update_prompt ? 1 : 0);
 }
 
 // ---------------------------------------------------------------------------

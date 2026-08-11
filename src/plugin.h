@@ -63,6 +63,7 @@ private:
     void CancelLrcReload();
     void CheckLrcReload();
     void SaveAimpConfig();
+    void MaybeShowWin7PlatformUpdatePrompt();
     // Reads a translated string from the merged localization.
     std::wstring Tr(const wchar_t* key, const wchar_t* fallback);
     void UpdateMenuCaption();
@@ -89,6 +90,8 @@ private:
     bool          m_window_created = false;
     bool          m_hooked = false;
     bool          m_menu_checked = false;
+    bool          m_suppress_win7_platform_update_prompt = false;
+    bool          m_win7_platform_update_prompt_shown = false;
     // Late .lrc retry state (driven from CoreMessage position updates).
     bool       m_lrc_reload_pending = false;
     int        m_lrc_reload_step    = 0;

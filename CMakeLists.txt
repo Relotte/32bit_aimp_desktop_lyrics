@@ -23,7 +23,9 @@ add_library(lyrics_window STATIC
 target_link_libraries(lyrics_window PUBLIC
     lyrics_provider
     d2d1
+    d3d11
     dwrite
+    dxguid
 )
 
 # --- AIMP Plugin DLL ---

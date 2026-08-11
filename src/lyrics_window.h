@@ -5,6 +5,9 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d2d1.h>
+#include <d2d1_1.h>
+#include <d2d1_3.h>
+#include <d3d11.h>
 #include <dwrite.h>
 #include <functional>
 #include <string>
@@ -33,6 +36,9 @@ struct LyricTheme {
     D2D1_COLOR_F btn_color       = {1.0f, 1.0f, 1.0f, 0.4f};
     D2D1_COLOR_F btn_hover       = {1.0f, 0.3f, 0.3f, 0.9f};
     D2D1_COLOR_F btn_active      = {0.3f, 0.9f, 0.3f, 0.9f};
+    bool         background_enabled = false;
+    D2D1_COLOR_F background      = {0.0f, 0.0f, 0.0f, 0.45f};
+    bool         line_fade_enabled = true;
     float font_size_current      = 38.4f;
     float font_size_normal       = 32.0f;
     int   visible_lines          = 2;
@@ -48,6 +54,17 @@ enum class PlayerCommand {
     Prev,
     Next,
     ShowMainWindow,
+};
+
+// The interface level actually used by the renderer.  Direct2D 1.3 is
+// preferred when ID2D1DeviceContext2 is exposed by the installed runtime;
+// Direct2D 1.1 supplies the same effect pipeline on Windows 8/8.1 and on
+// Windows 7 SP1 with the Platform Update.  The 1.0 path remains the final
+// software-compatible fallback.
+enum class LyricRenderBackend {
+    Direct2D10,
+    Direct2D11,
+    Direct2D13,
 };
 
 class LyricsWindow {
@@ -78,6 +95,13 @@ public:
     bool IsPinned() const { return m_pinned; }
     bool IsLocked() const { return m_locked; }
     bool IsShowTranslation() const { return m_show_translation; }
+    LyricRenderBackend GetRenderBackend() const { return m_render_backend; }
+    bool SupportsD2DEffects() const { return m_effects_available; }
+    // True only on Windows 7 when the Direct2D 1.1 factory interface is
+    // absent.  The plugin uses this to offer the Microsoft Platform Update.
+    bool NeedsWin7PlatformUpdate() const {
+        return m_is_windows7 && !m_has_d2d11_runtime;
+    }
     void SetPinned(bool pinned);
     void SetLocked(bool locked);
     // `manual` marks an explicit user choice (options page / dialog); once
@@ -109,6 +133,11 @@ private:
     LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp);
 
     bool InitD2D();
+    bool InitDeviceContextBackend(ID2D1Factory1* factory);
+    bool FallBackToD2D10();
+    void DiscardTargetResources();
+    void DiscardDeviceContextBackend();
+    ID2D1RenderTarget* RenderTarget() const;
     void CreateFonts();
     void RebuildGradientBrushes();
     void DiscardD2D();
@@ -159,6 +188,13 @@ private:
     // than this, treat it as a seek and re-anchor the per-line clock. Kept in
     // line with the ~0.5 s end-hold margin, which absorbs smaller jitter.
     static const int kResyncThresholdMs = 500;
+    // Crossfade between complete lyric blocks (including bilingual/two-line
+    // layouts). Explicit seeks bypass the transition.
+    static const int kLineFadeDurationMs = 220;
+    // Clamp one delayed timer update so a temporary render/message stall
+    // cannot consume the complete transition in a single invisible step.
+    static const int kMaxLineFadeFrameStepMs = 64;
+    static const int kNoFadeLine = -2;
     UINT_PTR  m_anim_timer     = 0;
     // Hover-to-unlock: when locked, a small button appears after the mouse
     // hovers the window for 1 second; the button is a separate topmost
@@ -179,8 +215,15 @@ private:
     ULONGLONG m_anim_base_tick = 0;   // wall time of the last position resync
     int       m_anim_base_ms   = -1;  // playback ms at the last resync (-1 = unset)
     int       m_anim_ms        = 0;   // interpolated clock used by pan_offset
+    bool      m_line_fade_active = false;
+    int       m_line_fade_from = kNoFadeLine; // -1 means the intro placeholder
+    int       m_line_fade_elapsed_ms = 0;
+    ULONGLONG m_line_fade_tick = 0;
     void StartAnimTimer();
     void StopAnimTimer();
+    void StartLineFade(int from_line, ULONGLONG now);
+    void FinishLineFade();
+    void AdvanceLineFade(ULONGLONG now);
     void OnAnimTick();
 
     // AIMP delivers playback messages (CoreMessage) on its own thread while
@@ -192,8 +235,17 @@ private:
     void NotifySettingsChanged();
 
     // D2D resources
+    LyricRenderBackend m_render_backend = LyricRenderBackend::Direct2D10;
+    bool                m_is_windows7 = false;
+    bool                m_has_d2d11_runtime = false;
+    bool                m_effects_available = false;
     ID2D1Factory*        m_d2d_factory = nullptr;
     IDWriteFactory*      m_dw_factory  = nullptr;
+    ID3D11Device*        m_d3d_device  = nullptr;
+    ID2D1Device*         m_d2d_device  = nullptr;
+    ID2D1DeviceContext*  m_device_context = nullptr;
+    ID2D1Bitmap1*        m_target_bitmap = nullptr;
+    ID2D1GdiInteropRenderTarget* m_gdi_interop = nullptr;
     ID2D1DCRenderTarget* m_dc_target   = nullptr;
     ID2D1SolidColorBrush* m_brush      = nullptr;
     ID2D1SolidColorBrush* m_fill_brush = nullptr;  // solid fill; m_brush stays the outline brush

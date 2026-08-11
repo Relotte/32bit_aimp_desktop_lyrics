@@ -84,30 +84,62 @@ and release-readiness work below are not complete yet.
 
 ## Phase 2 - Small v1.0.2 visual features (P1)
 
-- [ ] Add configurable window background: `show background`, RGB color and
+- [x] Add configurable window background: `show background`, RGB color and
   opacity in the AIMP Preferences page, persisted through the existing config
   service. Acceptance: disabling it is fully transparent; enabling it paints
   consistently both while idle and dragging; settings survive restart.
-- [ ] Add a short fade transition on lyric-line changes without changing lyric
-  selection or panning time. Acceptance: transitions finish deterministically,
-  seeking does not leave a half-faded line, and pause freezes all animation.
+- [x] Add an enabled-by-default Boolean option to the Display group on the
+  Window tab for a short fade transition on lyric-line changes without
+  changing lyric selection or panning time. Acceptance: disabling it switches
+  lines immediately; transitions finish deterministically, seeking does not
+  leave a half-faded line, and pause freezes all animation.
+- [x] Replace the eight overlapping shifted-text outline passes with
+  `GetGlyphRunOutline` geometry rendered by one `DrawGeometry` stroke and one
+  `FillGeometry` fill. Foreground and outline transition opacity are now each
+  applied once without suppressing the existing line-change animation. A
+  follow-up keeps natural adjacent changes fading across delayed/repeated AIMP
+  position reports and clamps a delayed animation step so one stall cannot
+  skip the entire visual transition.
+- [x] Prefer a capability-probed Direct2D 1.3 device context on Windows 10/11,
+  use the shared Direct2D 1.1 path on Windows 8/8.1 and Windows 7 with the
+  Platform Update, and retain the Direct2D 1.0 DCRenderTarget fallback. The
+  DLL has no static `d2d1_3.dll` import. On Windows 7 without Direct2D 1.1,
+  show a localized KB2670838 guidance dialog with a persisted "do not show
+  again" checkbox.
+- [x] Split the fixed-size AIMP Preferences page into localized Window, Styles
+  and About tabs. Window contains display/background/window behavior; Styles
+  contains font/lyric colors; About contains a localized Instructions group
+  covering the context menu, default hotkey and locked-window unlock flow,
+  followed by project links. Every setting remains reachable without changing
+  persistence or behavior.
 
 ## Phase 3 - Release readiness
 
-- [ ] At feature freeze, change user-visible version strings in
+- [x] At feature freeze, change user-visible version strings in
   `src/plugin.cpp` and `packaging/ReadMe.txt` from v1.0.1 to v1.0.2; align the
   final README summaries and replace the changelog's `Unreleased` marker with
   the actual release date.
-- [ ] Review all current uncommitted WIP together: repository rename links,
+- [x] Review all current uncommitted WIP together: repository rename links,
   CUE/local-LRC fallback, right-click player controls, enhanced-LRC tag
   stripping, animation changes, localization and unlock assets.
-- [ ] Run `build.ps1 -SkipSdk`, require all automated tests to pass, and
+- [x] Run `build.ps1 -SkipSdk`, require all automated tests to pass, and
   overwrite the local `aimp_desktop_lyric.aimppack` after every successful
   final build so it is ready for installation testing.
 - [ ] Install the package in AIMP and manually smoke-test: first run, plugin
   reload, embedded/local/CUE lyrics, bilingual display, long intro, late LRC
   reload, transport menu, pin/lock, pause/resume, seek and multiple DPI values.
-- [ ] Confirm the release diff contains every required asset and no generated
+  Also verify background enable/color/0-100% opacity persistence while idle
+  and dragging, plus natural line crossfade, pause/resume during a transition
+  and seek in both directions while a transition is active; repeat line changes
+  with the smooth-transition option disabled. Open each Window, Styles and
+  About tab at multiple DPI values; verify every control
+  is visible, verify the font-size label and SpinEdit are vertically centered,
+  and confirm Apply, Reset, tab switching and dialog reopen preserve state.
+  Also validate the geometry outline and line-crossfade alpha on the 1.3/1.1
+  path, force the 1.0 fallback once, and verify the Windows 7 Platform Update
+  prompt plus its persisted "do not show again" checkbox on an actual or VM
+  Windows 7 installation.
+- [x] Confirm the release diff contains every required asset and no generated
   `build/`, local `.aimppack` or `codex-context/` content.
 
 ## Deferred beyond v1.0.2
@@ -117,5 +149,6 @@ and release-readiness work below are not complete yet.
   words and add played/unplayed style configuration. Tags are intentionally
   stripped for display in v1.0.2.
 - [ ] **v1.1.0:** Configurable lyric shadow, glow and outline width: direction,
-  colors and sizes. The current outline remains the fixed 1 px, eight-direction
-  pass for v1.0.2.
+  colors and sizes. The current outline is a fixed 1 px vector-geometry stroke;
+  Direct2D 1.1/1.3 effect capability probing is already available for soft
+  shadow/glow, with the 1.0 backend reserved for hard-shadow fallback.

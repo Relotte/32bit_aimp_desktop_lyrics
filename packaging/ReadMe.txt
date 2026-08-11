@@ -1,11 +1,11 @@
 AIMP Desktop Lyric
 ==================
 
-[v1.0.1] Desktop lyrics overlay.
+[v1.0.2] Desktop lyrics overlay.
 
 A desktop lyrics overlay plugin for AIMP 5.x. Displays synchronized,
-karaoke-style lyrics in a semi-transparent, always-on-top window with
-per-line colors, gradients and outlines.
+karaoke-style lyrics in an always-on-top window with per-line colors,
+gradients, outlines, configurable background and smooth line transitions.
 
 Install
 -------

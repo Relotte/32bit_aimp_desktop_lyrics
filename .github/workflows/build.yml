@@ -15,26 +15,35 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      AIMPPACK_NAME: ${{ startsWith(github.ref_name, 'v') && format('aimp_desktop_lyric_{0}.aimppack', github.ref_name) || 'aimp_desktop_lyric.aimppack' }}
+      AIMPPACK_NAME_X86: ${{ startsWith(github.ref_name, 'v') && format('aimp_desktop_lyric_x86_{0}.aimppack', github.ref_name) || 'aimp_desktop_lyric_x86.aimppack' }}
+      AIMPPACK_NAME_X64: ${{ startsWith(github.ref_name, 'v') && format('aimp_desktop_lyric_x64_{0}.aimppack', github.ref_name) || 'aimp_desktop_lyric_x64.aimppack' }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Build and package .aimppack
+      - name: Bootstrap and build x86 package
         shell: pwsh
-        run: ./build.ps1 -AimppackName "$env:AIMPPACK_NAME"
+        run: ./setup-x86.ps1 -Architecture x86 -AimppackName "$env:AIMPPACK_NAME_X86"
+
+      - name: Build and package x64
+        shell: pwsh
+        run: ./build.ps1 -Architecture x64 -AimppackName "$env:AIMPPACK_NAME_X64"
 
       - name: Upload .aimppack artifact
         uses: actions/upload-artifact@v5
         with:
           name: aimp_desktop_lyric
-          path: ${{ env.AIMPPACK_NAME }}
+          path: |
+            ${{ env.AIMPPACK_NAME_X86 }}
+            ${{ env.AIMPPACK_NAME_X64 }}
           if-no-files-found: error
 
       - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.AIMPPACK_NAME }}
+          files: |
+            ${{ env.AIMPPACK_NAME_X86 }}
+            ${{ env.AIMPPACK_NAME_X64 }}
           generate_release_notes: true

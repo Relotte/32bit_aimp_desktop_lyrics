@@ -1,86 +1,54 @@
-# 构建 / Build
+# Build AIMP Desktop Lyrics
 
-[中文](#本地构建) | [English](#local-build) | [Русский](#сборка)
+## Requirements
 
-## 本地构建
+- Windows 10 or later
+- Python 3 with `pip` (used only to install portable CMake and Ninja into `work/`)
+- PowerShell 5.1 or later
+- Internet access for the one-time downloads
 
-环境要求：以下组合经测试通过（更高版本未实测，一般也可直接使用）：
+The project uses the official AIMP SDK v5.40 C++ headers. The SDK interfaces are architecture-neutral; CMake compiles them for the selected target. The x86 and x64 builds use the matching LLVM-MinGW compiler and Windows import libraries. Visual Studio and Visual Studio Build Tools are not required.
 
-- Visual Studio 2019 16.11.23
-- Windows 10 SDK 10.0.19041
-- CMake 3.28.1
-- Ninja 1.11.1
-- AIMP SDK v5.40（[下载](https://aimp.ru/?do=download&os=desktop&cat=sdk)）
+## Automated x86 setup and build
 
-AIMP SDK 的 C++ 头文件默认预期位于本仓库的 `../Sources/Cpp`
-（即与 AIMP SDK 目录相邻）；如需指定其他位置，可传入
-`-DAIMP_SDK_DIR=...`。
+From this directory, run:
 
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup-x86.ps1
 ```
 
-产物：`build/aimp_desktop_lyric.dll`（插件）与
-`build/test_lyrics_window.exe`（独立测试程序）。
+The script downloads the portable LLVM-MinGW toolchain and AIMP SDK, installs CMake and Ninja under `work/toolchain`, builds the plugin in Release mode, checks the PE machine type, and creates `aimp_desktop_lyric_x86.aimppack`. No files are installed system-wide. The SDK archive is checked against AIMP's published SHA-256 (`5ecf7225f522a4c2de45b7b958d0edb4363b218cacfd141289bd5e675bb50d1`).
 
-分发时请将插件打包为 `.aimppack`（一个 zip：内含 `aimp_desktop_lyric`
-文件夹，其中 64 位 DLL 位于 `x64/` 下，另含 `Langs/`）。
+To rebuild after setup:
 
----
-
-## Local Build
-
-Requirements: the following combination has been tested (newer versions
-are not verified, but generally work as well):
-
-- Visual Studio 2019 16.11.23
-- Windows 10 SDK 10.0.19041
-- CMake 3.28.1
-- Ninja 1.11.1
-- AIMP SDK v5.40 ([Download](https://aimp.ru/?do=download&os=desktop&cat=sdk))
-
-The AIMP SDK C++ headers are expected at `../Sources/Cpp` relative to this
-repository (i.e. the repository sits next to the AIMP SDK directory). Use
-`-DAIMP_SDK_DIR=...` to point at a different location.
-
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Architecture x86
 ```
 
-Outputs: `build/aimp_desktop_lyric.dll` (plugin) and
-`build/test_lyrics_window.exe` (standalone test).
+The installer contains the 32-bit DLL directly under `aimp_desktop_lyric/`, its Windows manifest, both language files, the unlock icon, and the LLVM-MinGW C++ runtime DLLs needed by the plugin. This is AIMP's package convention: the 32-bit DLL is at the plugin folder root and x64 DLLs go in `x64/`. The system DLL imports (Direct2D, DirectWrite, Direct3D 11, Common Controls, and core Win32 APIs) are provided by Windows.
 
-To distribute, package the plugin as an `.aimppack` (a zip containing the
-`aimp_desktop_lyric` folder with the 64-bit DLL under `x64/` and `Langs/`).
+## Build x64
 
----
+The same toolchain supports the existing x64 target. After running the setup script once:
 
-## Сборка
-
-Требования: проверена следующая комбинация (более новые версии не
-проверялись, но обычно тоже подходят):
-
-- Windows 11
-- Visual Studio 2019 (16.11.23)
-- Windows 10 SDK (10.0.19041)
-- CMake (3.28.1)
-- Ninja (1.11.1)
-- AIMP SDK v5.40 ([Скачать](https://aimp.ru/?do=download&os=desktop&cat=sdk))
-
-Заголовочные файлы C++ из AIMP SDK ожидаются в `../Sources/Cpp`
-относительно этого репозитория (т.е. репозиторий расположен рядом с
-каталогом AIMP SDK). Чтобы указать другое расположение, передайте
-`-DAIMP_SDK_DIR=...`.
-
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -Architecture x64
 ```
 
-Результат: `build/aimp_desktop_lyric.dll` (плагин) и
-`build/test_lyrics_window.exe` (автономный тест).
+This creates `aimp_desktop_lyric_x64.aimppack`, with the DLL under `x64/`. The CMake project also remains usable with an MSVC generator and `-A Win32` or `-A x64`; the architecture directory is selected from the compiler's pointer size.
 
-Для распространения упакуйте плагин в `.aimppack` (zip, содержащий папку
-`aimp_desktop_lyric` с 64-битной DLL в `x64/` и папкой `Langs/`).
+## SDK/tool locations
+
+The default paths are under `work/`:
+
+- `work/sdk/extract/Sources/Cpp`: AIMP SDK headers
+- `work/toolchain/llvm/llvm-mingw-20260616-ucrt-i686`: portable compiler and Windows headers/import libraries
+- `work/toolchain/python`: portable CMake and Ninja installed by pip
+
+Use `-SdkRoot`, `-ToolchainRoot`, and `-SdkZip` / `-ToolchainZip` to supply existing copies. `CMakeLists.txt` also accepts `-DAIMP_SDK_DIR=<path-to-Cpp>`.
+
+## Install
+
+In AIMP, open **Options → Plugins → Install**, select `aimp_desktop_lyric_x86.aimppack`, and restart AIMP. You can also double-click the `.aimppack` and confirm the AIMP installer prompt. Install the x86 package only into 32-bit AIMP; x64 AIMP requires the x64 package.
+
+The build script validates the DLL's PE machine field (`0x014C` for x86 and `0x8664` for x64) before creating the archive. The plugin target is built directly. The archive's unrelated window-demo test has an existing wide-path portability issue with LLVM-MinGW and is not included in this plugin build.

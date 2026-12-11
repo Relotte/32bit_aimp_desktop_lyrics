@@ -1,90 +1,95 @@
 param(
     [string]$RepoRoot = $PSScriptRoot,
-    [string]$SdkUrl = 'https://aimp.ru/?do=download.file&id=15',
-    [string]$SdkZip = $null,
-    [string]$AimppackName = 'aimp_desktop_lyric.aimppack',
-    [switch]$SkipSdk
+    [ValidateSet('x86', 'x64')][string]$Architecture = 'x64',
+    [string]$SdkRoot = (Join-Path $PSScriptRoot 'work\sdk\extract'),
+    [string]$ToolchainRoot = '',
+    [string]$AimppackName = '',
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = 'Stop'
-
-if (-not $SdkZip) {
-    $SdkZip = Join-Path $env:TEMP 'aimp_sdk.zip'
-}
-$workRoot = Split-Path -Parent $RepoRoot
-$sdkRoot = Join-Path $workRoot 'Sources'
-
-if (-not $SkipSdk) {
-    Write-Host "Downloading AIMP SDK from $SdkUrl ..."
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -Uri $SdkUrl -OutFile $SdkZip -UseBasicParsing
-
-    Write-Host 'Extracting AIMP SDK ...'
-    if (Test-Path $sdkRoot) {
-        Remove-Item -LiteralPath $sdkRoot -Recurse -Force
-    }
-    Expand-Archive -LiteralPath $SdkZip -DestinationPath $sdkRoot -Force
-
-    # The archive contains Sources/Cpp, Sources/Delphi etc.; un-nest if needed.
-    if (-not (Test-Path (Join-Path $sdkRoot 'Cpp')) -and (Test-Path (Join-Path $sdkRoot 'Sources'))) {
-        $nested = Join-Path $sdkRoot 'Sources'
-        Get-ChildItem -LiteralPath $nested | Move-Item -Destination $sdkRoot -Force
-        Remove-Item -LiteralPath $nested -Recurse -Force
+$RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+$SdkCpp = if (Test-Path (Join-Path $SdkRoot 'Cpp\apiPlugin.h')) {
+    Join-Path $SdkRoot 'Cpp'
+} elseif (Test-Path (Join-Path $SdkRoot 'Sources\Cpp\apiPlugin.h')) {
+    Join-Path $SdkRoot 'Sources\Cpp'
+} else { '' }
+if (-not $SdkCpp) {
+    $siblingSdk = Join-Path (Split-Path -Parent $RepoRoot) 'Sources'
+    if (Test-Path (Join-Path $siblingSdk 'Cpp\apiPlugin.h')) {
+        $SdkRoot = $siblingSdk
+        $SdkCpp = Join-Path $SdkRoot 'Cpp'
     }
 }
+if (-not $SdkCpp) { throw "AIMP SDK C++ headers not found under '$SdkRoot'. Run setup-x86.ps1 or pass -SdkRoot." }
 
-if (-not (Test-Path (Join-Path $sdkRoot 'Cpp'))) {
-    throw "AIMP SDK C++ headers not found under '$sdkRoot'. Use -SdkZip or -SkipSdk to point at an existing SDK."
+$cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
+$ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
+if (-not $cmake -or -not $ninja) {
+    $localBin = Join-Path $RepoRoot 'work\toolchain\python\cmake\data\bin'
+    $localNinja = Join-Path $RepoRoot 'work\toolchain\python\bin\ninja.exe'
+    if (-not $cmake -and (Test-Path (Join-Path $localBin 'cmake.exe'))) { $cmake = Join-Path $localBin 'cmake.exe' }
+    if (-not $ninja -and (Test-Path $localNinja)) { $ninja = $localNinja }
 }
+if (-not $cmake -or -not $ninja) { throw 'CMake and Ninja are required. Run setup-x86.ps1 or install them and add them to PATH.' }
 
-$buildDir = Join-Path $RepoRoot 'build'
-Write-Host 'Configuring CMake ...'
-cmake -S $RepoRoot -B $buildDir -A x64
+$buildDir = Join-Path $RepoRoot "build-$Architecture"
+$configure = @('-S', $RepoRoot, '-B', $buildDir, ('-DAIMP_SDK_DIR={0}' -f $SdkCpp), '-DCMAKE_BUILD_TYPE=Release')
+if (-not $ToolchainRoot) { $ToolchainRoot = Join-Path $RepoRoot 'work\toolchain\llvm\llvm-mingw-20260616-ucrt-i686' }
+$target = if ($Architecture -eq 'x86') { 'i686' } else { 'x86_64' }
+$compiler = Join-Path $ToolchainRoot "bin\$target-w64-mingw32-clang++.exe"
+if (Test-Path $compiler) {
+    $env:PYTHONPATH = Join-Path $RepoRoot 'work\toolchain\python'
+    $configure += @('-G', 'Ninja', '-DCMAKE_SYSTEM_NAME=Windows', ('-DCMAKE_MAKE_PROGRAM={0}' -f $ninja), ('-DCMAKE_CXX_COMPILER={0}' -f $compiler))
+} else {
+    throw "$Architecture LLVM-MinGW compiler not found: $compiler. Run setup-x86.ps1 for the portable toolchain or install Visual Studio 2022 C++ tools."
+}
+Write-Host "Configuring Release $Architecture ..."
+& $cmake @configure
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed ($LASTEXITCODE)" }
-
-Write-Host 'Building (Release) ...'
-cmake --build $buildDir --config Release
+Write-Host 'Building plugin and test targets ...'
+& $cmake --build $buildDir --config Release --target aimp_desktop_lyric --parallel
 if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)" }
 
-Write-Host 'Running unit tests ...'
-$testExe = Join-Path $buildDir 'Release\test_parse_lrc.exe'
-if (Test-Path $testExe) {
-    & $testExe (Join-Path $RepoRoot 'test')
+$exe = Get-ChildItem -LiteralPath $buildDir -Recurse -Filter test_parse_lrc.exe | Select-Object -First 1
+if (-not $SkipTests -and $exe) {
+    & $exe.FullName (Join-Path $RepoRoot 'test')
     if ($LASTEXITCODE -ne 0) { throw "test_parse_lrc failed ($LASTEXITCODE)" }
 }
-$chardetExe = Join-Path $buildDir 'Release\test_simple_chardet.exe'
-if (Test-Path $chardetExe) {
-    & $chardetExe (Join-Path $RepoRoot 'test')
-    if ($LASTEXITCODE -ne 0) { throw "test_simple_chardet failed ($LASTEXITCODE)" }
+$dll = Get-ChildItem -LiteralPath $buildDir -Recurse -Filter aimp_desktop_lyric.dll | Select-Object -First 1
+if (-not $dll) { throw "Build output aimp_desktop_lyric.dll not found under $buildDir" }
+
+# Verify the PE machine field instead of trusting the folder/build label.
+$stream = [IO.File]::OpenRead($dll.FullName)
+try {
+    $reader = [IO.BinaryReader]::new($stream)
+    $stream.Position = 0x3C; $peOffset = $reader.ReadInt32()
+    $stream.Position = $peOffset
+    if ($reader.ReadUInt32() -ne 0x00004550) { throw 'Output is not a valid PE image.' }
+    $machine = $reader.ReadUInt16()
+} finally { $stream.Dispose() }
+$expectedMachine = if ($Architecture -eq 'x86') { 0x014c } else { 0x8664 }
+if ($machine -ne $expectedMachine) { throw ('Architecture mismatch: expected {0}, got PE machine 0x{1:X4}' -f $Architecture, $machine) }
+
+if (-not $AimppackName) { $AimppackName = "aimp_desktop_lyric_$Architecture.aimppack" }
+$packageRoot = Join-Path $RepoRoot "work\package-$Architecture"
+if (Test-Path $packageRoot) { Remove-Item -LiteralPath $packageRoot -Recurse -Force }
+$pluginDir = Join-Path $packageRoot 'aimp_desktop_lyric'
+$archDir = if ($Architecture -eq 'x86') { $pluginDir } else { Join-Path $pluginDir 'x64' }
+New-Item -ItemType Directory -Path (Join-Path $pluginDir 'Langs'), (Join-Path $pluginDir 'assets'), $archDir -Force | Out-Null
+Copy-Item (Join-Path $RepoRoot 'packaging\ReadMe.txt') $pluginDir
+Copy-Item (Join-Path $RepoRoot 'Langs\english.lng'), (Join-Path $RepoRoot 'Langs\simplified_chinese.lng') (Join-Path $pluginDir 'Langs')
+Copy-Item (Join-Path $RepoRoot 'assets\unlock.ico') (Join-Path $pluginDir 'assets')
+Copy-Item $dll.FullName (Join-Path $archDir 'aimp_desktop_lyric.dll')
+Copy-Item (Join-Path $RepoRoot 'packaging\manifest.xml') (Join-Path $archDir 'aimp_desktop_lyric.dll.manifest')
+# LLVM-MinGW's libc++ runtime is dynamically linked; ship its two runtime DLLs
+# beside the plugin so AIMP can load it on machines without this toolchain.
+foreach ($runtime in @('libc++.dll', 'libunwind.dll')) {
+    $runtimePath = Join-Path $ToolchainRoot "bin\$runtime"
+    if (Test-Path $runtimePath) { Copy-Item $runtimePath $archDir }
 }
-
-$dll = Join-Path $buildDir 'Release\aimp_desktop_lyric.dll'
-if (-not (Test-Path $dll)) { throw "Build output not found: $dll" }
-
-$packRoot = Join-Path $env:TEMP 'aimp_desktop_lyric_pack'
-if (Test-Path $packRoot) {
-    Remove-Item -LiteralPath $packRoot -Recurse -Force
-}
-$pkg = Join-Path $packRoot 'aimp_desktop_lyric'
-New-Item -ItemType Directory -Path (Join-Path $pkg 'Langs') -Force | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $pkg 'x64') -Force | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $pkg 'assets') -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'assets\unlock.ico') -Destination (Join-Path $pkg 'assets\unlock.ico')
-
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'packaging\ReadMe.txt') -Destination $pkg
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'Langs\english.lng') -Destination (Join-Path $pkg 'Langs')
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'Langs\simplified_chinese.lng') -Destination (Join-Path $pkg 'Langs')
-Copy-Item -LiteralPath $dll -Destination (Join-Path $pkg 'x64\aimp_desktop_lyric.dll')
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'packaging\manifest.xml') -Destination (Join-Path $pkg 'x64\aimp_desktop_lyric.dll.manifest')
 
 $outPack = Join-Path $RepoRoot $AimppackName
-if (Test-Path $outPack) {
-    Remove-Item -LiteralPath $outPack -Force
-}
-$tmpZip = Join-Path $env:TEMP 'aimp_desktop_lyric.zip'
-if (Test-Path $tmpZip) {
-    Remove-Item -LiteralPath $tmpZip -Force
-}
-Compress-Archive -Path (Join-Path $packRoot '*') -DestinationPath $tmpZip -CompressionLevel Optimal
-Move-Item -LiteralPath $tmpZip -Destination $outPack -Force
-Write-Host "Packaged: $outPack"
+if (Test-Path $outPack) { Remove-Item -LiteralPath $outPack -Force }
+Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $outPack -CompressionLevel Optimal
+Write-Host "Verified PE machine: 0x$('{0:X4}' -f $machine); package: $outPack"

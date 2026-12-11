@@ -1,0 +1,3 @@
+LIBRARY aimp_desktop_lyric
+EXPORTS
+    AIMPPluginGetHeader=AIMPPluginGetHeader@4
